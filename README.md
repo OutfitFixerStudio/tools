@@ -9,6 +9,7 @@ Research quality. Use them, fork them, send fixes.
 | [`formats/`](formats) | Glacier resource readers / writers: fast numpy PRIM (mesh) vertex I/O, TEMP / TBLU (entity template) readers |
 | [`build-dist/`](build-dist) | incremental + distributed builds for a Python asset pipeline: a read-recording dependency tracker (`lookdeps`), content-addressed pack store, seeds, queue, planner, workers, a byte-reproducible build image |
 | [`peacock-linux/`](peacock-linux) | run [Peacock](https://github.com/thepeacockproject/Peacock) natively on Linux as a systemd user service and point a Heroic / Proton game at it, no Windows tools needed |
+| [`wgbuild/`](wgbuild) | GitHub-hosted runners as build workers on a private WireGuard network: per-slot keys, pull everything from home seeds, results back over the tunnel (`.github/workflows/wgbuild.yml`, `wgtest.yml`) |
 | [`runner/`](runner) | run private, age-encrypted batch jobs on GitHub-hosted runners (`.github/workflows/run.yml`) |
 
 Each folder has its own README. MIT licensed (see `LICENSE`). Third-party projects referenced here (ZHMTools,

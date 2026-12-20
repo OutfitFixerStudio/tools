@@ -1,0 +1,43 @@
+# WireGuard path test for 1-2 slots: bring the slot's tunnel up, handshake, GET /health and a 1 MiB range read (cold
+# + warm) from every seed, the path (route device, hop count), then tear down. The public log shows roles and
+# numbers only; the full report (endpoints, routes, tracepath) is PUT to the origin seed over the tunnel.
+name: wgtest
+on:
+  workflow_dispatch:
+    inputs:
+      slots:
+        description: "slots to test (1 or 2)"
+        default: "1"
+      big:
+        description: "also time a full download of the probe's big file (true/false)"
+        default: "false"
+concurrency:
+  group: wgbuild-keys
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: ${{ inputs.slots == '2' && fromJSON('["00","01"]') || fromJSON('["00"]') }}
+    env:
+      SLOT: ${{ matrix.slot }}
+      HM3_DIST_TOKEN: ${{ secrets.HM3_DIST_TOKEN }}
+      BIG: ${{ inputs.big }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: wgbuild
+      - name: wireguard up
+        env:
+          WG_CONF: ${{ secrets[format('WGB_{0}', matrix.slot)] }}
+        run: wgbuild/wg-up.sh up
+      - name: test
+        run: wgbuild/wgtest.sh
+      - name: wireguard down
+        if: always()
+        run: wgbuild/wg-up.sh down

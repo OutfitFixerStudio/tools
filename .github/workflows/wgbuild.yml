@@ -1,0 +1,77 @@
+# Build workers on GitHub-hosted runners that join a private WireGuard network with a pre-loaded per-slot key and pull
+# everything (build image, worker code, input packs) from the home seeds; results go back to the home coordinator
+# over the tunnel. Inputs: a build id + the slot count, nothing else. No artifacts, no caches of build data.
+# Secrets: WGB_00..WGB_19 (slot WireGuard confs), HM3_DIST_TOKEN (seed/coordinator bearer token), WGB_COORD.
+# Public logs show counts and timings only.
+name: wgbuild
+run-name: wgbuild ${{ inputs.build }}
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "build id (the coordinator's)"
+        required: true
+      slots:
+        description: "runners (1-20; one WireGuard key each)"
+        default: "20"
+concurrency:
+  group: wgbuild-keys        # (one run at a time owns the slot keys; wgtest.yml shares the group)
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  slots:
+    runs-on: ubuntu-24.04
+    outputs:
+      list: ${{ steps.s.outputs.list }}
+    steps:
+      - id: s
+        env:
+          N: ${{ inputs.slots }}
+        run: python3 -c "import os,json; n=max(1,min(20,int(os.environ['N']))); print('list='+json.dumps(['%02d'%i for i in range(n)]))" >> "$GITHUB_OUTPUT"
+  work:
+    needs: slots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: ${{ fromJSON(needs.slots.outputs.list) }}
+    env:
+      BUILD: ${{ inputs.build }}
+      SLOT: ${{ matrix.slot }}
+      WGB_COORD: ${{ secrets.WGB_COORD }}
+      HM3_DIST_TOKEN: ${{ secrets.HM3_DIST_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: wgbuild
+      - name: wireguard up
+        env:
+          WG_CONF: ${{ secrets[format('WGB_{0}', matrix.slot)] }}
+        run: wgbuild/wg-up.sh up
+      - name: job
+        id: job
+        run: wgbuild/bootstrap.sh job
+      - name: image cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/hm3env
+          key: hm3env-${{ steps.job.outputs.env_sha256 }}
+      - name: code
+        run: wgbuild/bootstrap.sh code
+      - name: image
+        run: wgbuild/bootstrap.sh env
+      - name: image cache save
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.slot == '00'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/hm3env
+          key: hm3env-${{ steps.job.outputs.env_sha256 }}
+      - name: work
+        run: wgbuild/bootstrap.sh run
+      - name: wireguard down
+        if: always()
+        run: wgbuild/wg-up.sh down
