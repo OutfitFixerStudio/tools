@@ -29,7 +29,9 @@ env)
   if [ -f "$E" ] && [ "$(sha256sum < "$E" | cut -c1-64)" = "$(jq_ env_sha256)" ]; then src=cache
   else src=seeds; "$HERE/fetch.sh" "$(jq_ seeds)" "$(jq_ env)" "$E" "$(jq_ env_sha256)"; fi
   t2=$(date +%s)
-  R=$(zstd -dc "$E" | tee >(docker import -q - hm3-buildenv:job > /dev/null) | sha256sum | cut -c1-64)
+  # the image's ENV comes from the job (it is part of the build keys)
+  mapfile -t CH < <(python3 -I -c 'import json,sys; [print(f"--change\nENV {k}={v}") for k, v in json.load(open(sys.argv[1])).get("image_env", {}).items()]' "$J")
+  R=$(zstd -dc "$E" | tee >(docker import "${CH[@]}" - hm3-buildenv:job > /dev/null) | sha256sum | cut -c1-64)
   [ "$R" = "$(jq_ rootfs_sha256)" ] || { echo "image rootfs sha256 mismatch"; exit 1; }
   echo "image from $src in $(( t2 - t )) s, import $(( $(date +%s) - t2 )) s" ;;
 run)
