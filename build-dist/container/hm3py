@@ -1,0 +1,12 @@
+#!/bin/sh
+# python3 of the pinned image, run in place on this host (no container runtime): a private mount namespace (bwrap,
+# unprivileged, also works inside the build's snapshot / sandbox namespaces where rootless podman cannot start) in
+# which /usr is the image's /usr (HM3_ROOTFS, an extracted + verified copy of the image rootfs, see install_rootfs.py).
+# Everything else (the work tree, snapshot binds, /srv/archive, /tmp, the build's cgroup + memory guard) is the caller's.
+# Used as multiprocessing's executable by lookpool (LOOKPOOL_IMAGE=<this file>): the forkserver and every look
+# process forked from it run on the image's python / numpy / scipy / BLAS; nothing else in the build changes.
+R=${HM3_ROOTFS:-/srv/work/buildenv/current}
+[ -f "$R/DIGEST" ] && [ -x "$R/rootfs/usr/bin/python3" ] || { echo "hm3py: no verified image rootfs at $R" >&2; exit 97; }
+exec bwrap --dev-bind / / --ro-bind "$R/rootfs/usr" /usr \
+  --setenv HM3_IMAGE_DIGEST "$(tr -d "\n" < "$R/DIGEST")" --setenv LC_ALL C.UTF-8 --setenv LANG C.UTF-8 --setenv TZ UTC \
+  --setenv OMP_NUM_THREADS 1 --setenv OPENBLAS_NUM_THREADS 1 -- /usr/bin/python3 "$@"

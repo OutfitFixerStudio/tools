@@ -1,0 +1,103 @@
+# Runs an encrypted job on GitHub-hosted runners.
+# Inputs: age-encrypted assets of a release (TAG). The job (job.tar) brings its own entry script, run.sh.
+# Output: the job's OUT dir, age-encrypted to the RESULT_RECIPIENT repo variable, as a short-lived artifact.
+# Nothing in the clear leaves the runner: the job logs to its own (encrypted) OUT dir; this log shows exit codes only.
+name: run
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "release tag with the encrypted assets"
+        required: true
+      slots:
+        description: "parallel runners (1-20); slot i of n takes every n-th work item"
+        default: "1"
+concurrency:
+  group: run-${{ inputs.tag }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  slots:
+    runs-on: ubuntu-24.04
+    outputs:
+      list: ${{ steps.s.outputs.list }}
+    steps:
+      - id: s
+        env:
+          N: ${{ inputs.slots }}
+        run: python3 -c "import os,json; n=max(1,min(20,int(os.environ['N']))); print('list='+json.dumps(list(range(n))))" >> "$GITHUB_OUTPUT"
+  run:
+    needs: slots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: ${{ fromJSON(needs.slots.outputs.list) }}
+    steps:
+      - name: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/in" -p '*.age'
+          du -sh "$RUNNER_TEMP/in" | cut -f1
+      - name: age
+        # official release, pinned: v1.4.0 reads the post-quantum (age1pq1 / AGE-SECRET-KEY-PQ) keys natively; the
+        # distro age (1.1) does not. sha256 = the asset digest GitHub publishes for the release
+        # (gh api repos/FiloSottile/age/releases/tags/v1.4.0 --jq '.assets[].digest')
+        env:
+          AGE_VERSION: v1.4.0
+          AGE_SHA256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+        run: |
+          f="age-$AGE_VERSION-linux-amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/FiloSottile/age/releases/download/$AGE_VERSION/$f"
+          echo "$AGE_SHA256  $RUNNER_TEMP/$f" | sha256sum -c --quiet
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$f"
+          sudo install -m 755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          rm -rf "$RUNNER_TEMP/age" "$RUNNER_TEMP/$f"
+          v=$(/usr/local/bin/age --version)
+          [ "${v#v}" = "${AGE_VERSION#v}" ] || { echo "age version $v, want $AGE_VERSION"; exit 1; }
+          echo "age $v"
+      - name: decrypt
+        env:
+          AGE_IDENTITY: ${{ secrets.AGE_IDENTITY }}
+        run: |
+          [ -n "$AGE_IDENTITY" ] || { echo "AGE_IDENTITY secret missing"; exit 1; }
+          umask 077
+          printf '%s\n' "$AGE_IDENTITY" > "$RUNNER_TEMP/id"
+          cd "$RUNNER_TEMP/in"
+          for f in *.age; do /usr/local/bin/age -d -i "$RUNNER_TEMP/id" -o "${f%.age}" "$f" && rm "$f" || exit 1; done
+          rm -f "$RUNNER_TEMP/id"
+          umask 022   # (the job may run as another uid, e.g. in a container: keep its files readable)
+          mkdir -p "$RUNNER_TEMP/job" && tar -C "$RUNNER_TEMP/job" -xf job.tar && rm job.tar
+          chmod -R a+rX "$RUNNER_TEMP/job" "$RUNNER_TEMP/in"
+      - name: run
+        env:
+          SLOT: ${{ matrix.slot }}
+          SLOTS: ${{ inputs.slots }}
+        run: |
+          t=$(date +%s)
+          rc=0; "$RUNNER_TEMP/job/run.sh" "$RUNNER_TEMP/in" "$RUNNER_TEMP/out" "$SLOT" "$SLOTS" > /dev/null 2>&1 || rc=$?
+          echo "rc=$rc in $(( $(date +%s) - t )) s"
+          rm -rf "$RUNNER_TEMP/job" "$RUNNER_TEMP/in"
+          exit "$rc"   # (a failed job fails the run; encrypt + upload still run: if always())
+      - name: encrypt
+        if: always()
+        env:
+          RECIPIENT: ${{ vars.RESULT_RECIPIENT }}
+          SLOT: ${{ matrix.slot }}
+        run: |
+          [ -n "$RECIPIENT" ] || { echo "RESULT_RECIPIENT variable missing"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/up"
+          tar -C "$RUNNER_TEMP/out" -cf - . | /usr/local/bin/age -r "$RECIPIENT" -o "$RUNNER_TEMP/up/results-$SLOT.tar.age"
+          rm -rf "$RUNNER_TEMP/out"
+          du -sh "$RUNNER_TEMP/up" | cut -f1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.slot }}
+          path: ${{ runner.temp }}/up/
+          retention-days: 3
+          if-no-files-found: error

@@ -1,0 +1,4 @@
+data/
+sdk-symbols.json
+sdk-src/
+__pycache__/

@@ -1,0 +1,13 @@
+# hm3-buildenv: the main host's look-build stack (python 3.14.10, numpy 2.5.5, scipy 1.18.1, reference BLAS 3.12.1, ...),
+# pinned by pkgs.lock, one layer, no base image. Built by build.sh (deterministic: same rootfs.tar -> same image id).
+# Holds no code and no data: the look-path code and inputs are mounted / fetched at run time.
+FROM scratch
+ADD rootfs.tar /
+ARG ROOTFS_SHA256
+ENV HM3_IMAGE_DIGEST=rootfs-sha256:${ROOTFS_SHA256} \
+    LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC \
+    HOME=/home/build PATH=/usr/local/bin:/usr/bin \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+    TMPDIR=/srv/work/tmp
+WORKDIR /work
+CMD ["/usr/bin/python3", "-I", "-c", "import sys, numpy, scipy; print(sys.version, numpy.__version__, scipy.__version__)"]

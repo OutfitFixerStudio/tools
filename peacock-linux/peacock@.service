@@ -1,0 +1,21 @@
+# Peacock (local HITMAN server), one instance per data dir: e.g. peacock@user (your game) and peacock@test (test
+# copies of the game), each with its own userdata / contractSessions / options.ini in $PEACOCK_ROOT/srv-<instance>.
+# Install: copy to ~/.config/systemd/user/, set PEACOCK_ROOT below (or with a drop-in), put a Peacock release in
+# srv-<instance>/ plus a peacock.env (PORT=8780 etc.), then: systemctl --user enable --now peacock@user
+[Unit]
+Description=Peacock HITMAN server (%i)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PEACOCK_ROOT=%h/peacock
+WorkingDirectory=%h/peacock/srv-%i
+EnvironmentFile=-%h/peacock/srv-%i/peacock.env
+ExecStart=/usr/bin/env node chunk0.js
+Nice=10
+Restart=on-failure
+RestartSec=5
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target
